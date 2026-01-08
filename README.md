@@ -1,20 +1,49 @@
-# Blaine County Distressed Property Finder
+# Sun Valley Property Finder
 
-A Python application that identifies potentially distressed properties in Blaine County, Idaho through analysis of public records data from the county's ArcGIS REST API.
+A Python application that analyzes property data in Blaine County, Idaho (Sun Valley/Ketchum area) by aggregating public records from multiple sources including GIS data, recorder's office documents, and ownership patterns.
 
-## Phase 1: Absentee Owner Detection
+## Overview
 
-Current implementation focuses on:
-- Importing GIS parcel data from Blaine County ArcGIS REST API
-- Detecting absentee owners (out-of-state/country)
-- Calculating distress scores based on absentee signals
-- Generating interactive map visualization
+This tool combines data from Blaine County's ArcGIS REST API and Tyler Technologies recorder portal to provide comprehensive property analysis with:
+- **Phase 1**: Absentee owner detection (out-of-state/country analysis)
+- **Phase 2**: Recorded documents (liens, foreclosures, notices of default)
+- **Phase 3**: Entity ownership analysis (LLC/Trust sophistication indicators)
 
-### Target ZIP Codes
+### Target Areas
 - 83333 (Hailey)
 - 83340 (Ketchum)
 - 83353 (Sun Valley)
 - 83354 (Sun Valley)
+
+## Key Findings
+
+Based on analysis of **11,943 properties** in Blaine County:
+
+### Ownership Patterns
+- **Entity Ownership**: 44.8% (5,350 properties)
+  - LLC: 17.3% (2,063 properties)
+  - Trust/Trustee: 26.0% (3,107 properties)
+  - Corporation: 1.8% (216 properties)
+- **Individual Ownership**: 55.2% (6,593 properties)
+
+### Geographic Distribution
+- Properties analyzed across Hailey, Ketchum, and Sun Valley
+- Absentee ownership common in resort areas (out-of-state vacation homes)
+
+### Recorded Documents (Phase 2)
+- **107 recorded documents** scraped from Tyler portal
+  - 41 Lis Pendens
+  - 44 Notices of Default
+  - 21 Federal Tax Liens
+  - 1 Foreclosure
+- **16 documents matched** to properties in database (15% match rate)
+
+### Score Distribution
+- **HOT Tier** (≥50 pts): 0 properties
+- **WARM Tier** (25-49 pts): 5 properties
+- **MONITOR Tier** (10-24 pts): 3,532 properties (29.6%)
+- **LOW Tier** (<10 pts): 8,406 properties (70.4%)
+- **Score Range**: 0-40 points
 
 ## Setup
 
@@ -57,17 +86,21 @@ https://maps.co.blaine.id.us/server/rest/services/Parcel_Information_Service_V2/
 # 1. Activate virtual environment
 source venv/bin/activate
 
-# 2. Import parcel data from API
+# 2. Import parcel data from ArcGIS API
 python scripts/import_api_data.py --replace
 
-# 3. Calculate distress scores
+# 3. (Optional) Scrape recorded documents from Tyler portal
+python scripts/scrape_tyler_documents.py --days-back 730
+python scripts/import_tyler_documents.py
+
+# 4. Calculate property scores
 python scripts/calculate_scores.py
 
-# 4. Generate interactive map
+# 5. Generate interactive map with filters
 python scripts/generate_map.py
 
-# 5. View the map
-open data/exports/distress_map.html
+# 6. View the map
+open data/exports/property_map.html
 ```
 
 ### Detailed Usage
@@ -108,25 +141,53 @@ python scripts/generate_map.py --min-score 10
 python scripts/generate_map.py --output my_map.html
 ```
 
+## Features
+
+### Interactive Map
+- **Tier Filtering**: Toggle visibility of HOT/WARM/MONITOR/LOW properties
+- **Color-Coded Clusters**: Cluster bubbles match tier colors (red/orange/yellow/gray)
+- **Rich Popups**: Click any property to see:
+  - Address (links to Google Maps)
+  - Owner information
+  - Assessed value
+  - Property score and tier
+  - Detected signals
+  - Recorded documents with search links
+  - County parcel viewer link
+
+### Table View
+- Sortable columns (score, tier, address, owner, value)
+- Document links for properties with recorded liens
+- Searchable by owner name
+- Export-ready data
+
+### Data Analysis
+- SQLite database for efficient querying
+- Fuzzy name matching for document-to-property linking
+- Entity type detection (LLC/Trust/Corp)
+- Multi-property owner tracking
+
 ## Project Structure
 
 ```
-ketchum/
+sv-property-finder/
 ├── README.md                           # This file
 ├── requirements.txt                    # Python dependencies
 ├── config.py                          # Configuration settings
 ├── distressed-property-tdd.md         # Technical design document
-├── data/
+├── data/                              # Generated data (excluded from git)
 │   ├── blaine_properties.db           # SQLite database (auto-created)
 │   └── exports/                       # Generated maps and reports
 ├── lib/
 │   ├── db.py                          # Database layer
-│   ├── scoring.py                     # Scoring engine
+│   ├── scoring.py                     # Scoring engine (3-phase signals)
 │   └── arcgis_client.py               # ArcGIS REST API client
 └── scripts/
-    ├── import_api_data.py             # Data import from API
-    ├── calculate_scores.py            # Score calculation
-    └── generate_map.py                # Map generation
+    ├── import_api_data.py             # Import parcel data from ArcGIS
+    ├── scrape_tyler_documents.py      # Scrape recorder documents
+    ├── import_tyler_documents.py      # Import and match documents
+    ├── calculate_scores.py            # Calculate property scores
+    └── generate_map.py                # Generate interactive map
 ```
 
 ## Database Schema
@@ -139,24 +200,47 @@ ketchum/
 - Absentee flags and classifications
 
 ### property_scores
-- Distress score (0-100)
+- Property score (0-100)
 - Tier classification (HOT/WARM/MONITOR/LOW)
 - Detected signals
 - Calculation timestamp
 
-## Phase 1 Scoring
+## Scoring System
 
-Current signals:
-- **absentee_out_of_state**: 10 points
-- **absentee_out_of_country**: 15 points
+### Phase 1: Absentee Owner Signals
+- **absentee_out_of_state**: +10 points
+- **absentee_out_of_country**: +15 points
 
-Tier thresholds:
+### Phase 2: Recorded Documents
+- **lis_pendens**: +40 points (strong foreclosure signal)
+- **notice_of_default**: +35 points
+- **foreclosure**: +50 points
+- **federal_tax_lien**: +25 points
+- **state_tax_lien**: +20 points
+- **county_lien**: +15 points
+- **judgment**: +20 points
+- **mechanics_lien**: +15 points
+
+**Negative Signals** (problems resolved):
+- **lis_pendens_release**: -20 points
+- **notice_of_default_rescission**: -18 points
+- **tax_lien_release**: -10 points
+- **judgment_satisfaction**: -10 points
+
+### Phase 3: Entity Ownership Signals
+**Stability Indicators** (reduce score):
+- **trust_in_state_no_liens**: -5 points (estate planning, stable)
+- **llc_single_property_no_liens**: -3 points (asset protection)
+
+**Opportunity Indicators** (increase score):
+- **entity_with_liens**: +5 points (business challenges)
+- **llc_multi_property_with_liens**: +8 points (overleveraged investor)
+
+### Tier Thresholds
 - **HOT**: ≥50 points
 - **WARM**: 25-49 points
 - **MONITOR**: 10-24 points
 - **LOW**: <10 points
-
-**Note:** In Phase 1, maximum possible score is 15 (out-of-country absentee), so most properties will be in MONITOR or LOW tiers. Additional signals will be added in future phases.
 
 ## Database Queries
 
@@ -168,7 +252,7 @@ sqlite3 data/blaine_properties.db
 SELECT tier, COUNT(*) FROM property_scores GROUP BY tier;
 
 # Top scoring properties
-SELECT p.property_address, p.owner_name, p.owner_location, s.distress_score
+SELECT p.property_address, p.owner_name, p.owner_location, s.distress_score AS property_score
 FROM properties p JOIN property_scores s ON p.parcel_id = s.parcel_id
 ORDER BY s.distress_score DESC LIMIT 20;
 
